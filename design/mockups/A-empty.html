@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama Cloud · 方案 A v2 · 已接入模型 + 添加模型弹窗</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #f6f6f7;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #f2f2f3;
+    --dsw-alias-bg-overlay: #ffffff;
+    --dsw-alias-border-l1: #e6e6e8;
+    --dsw-alias-border-l2: #d9d9dc;
+    --dsw-alias-label-primary: #1a1a1c;
+    --dsw-alias-label-secondary: #6e6e76;
+    --dsw-alias-brand-primary: #1a1a1c;
+    --dsw-alias-state-success-primary: #17a34a;
+    --dsw-alias-state-error-primary: #d33;
+    --dsw-alias-state-idle-primary: #9a9aa2;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  body {
+    margin: 0; width: 960px; min-height: 604px;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px; line-height: 1.5;
+  }
+  svg { display: block; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  /* ---------- buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font-family: inherit; font-size: 13px; font-weight: 500; white-space: nowrap;
+  }
+  .btn:hover { background: var(--dsw-alias-bg-layer-2); }
+  .btn-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: #fff; }
+  .btn-primary:hover { background: #000; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+  .btn-ghost:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+  .btn-sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .btn-xs { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
+
+  /* ---------- top bar ---------- */
+  .topbar {
+    position: sticky; top: 0; z-index: 40; height: 56px;
+    background: rgba(255, 255, 255, .94);
+    -webkit-backdrop-filter: saturate(1.5) blur(10px);
+    backdrop-filter: saturate(1.5) blur(10px);
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .topbar-in {
+    width: 960px; height: 56px; margin: 0 auto; padding: 0 32px;
+    display: flex; align-items: center; gap: 18px;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; flex: none; }
+  .brand-mark { color: var(--dsw-alias-label-primary); opacity: .9; }
+  .brand-name { font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+
+  .chips { display: flex; align-items: center; gap: 8px; margin-left: 4px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px;
+    padding: 0 10px; border-radius: 999px;
+    border: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font-size: 12px; white-space: nowrap;
+  }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); flex: none; }
+  .chip .dot.is-idle { background: var(--dsw-alias-state-idle-primary); }
+  .chip .mono { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+
+  /* ---------- page ---------- */
+  .page { width: 960px; margin: 0 auto; padding: 28px 32px 46px; display: flex; flex-direction: column; gap: 16px; }
+  .card {
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(24, 24, 30, .03);
+  }
+  .card-main { overflow: hidden; }
+
+  /* ---------- card header ---------- */
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 20px 16px; }
+  .card-head-title { display: flex; align-items: center; gap: 6px; }
+  .card-title { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -.005em; }
+  .info { position: relative; display: inline-flex; color: var(--dsw-alias-state-idle-primary); }
+  .card-head-right { display: flex; align-items: center; gap: 14px; }
+  .default-line { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .default-line code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+    padding: 3px 7px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+  }
+  .default-line .unset { font-size: 12.5px; color: var(--dsw-alias-state-idle-primary); }
+
+  /* ---------- tooltip (left-pointing, inside header band) ---------- */
+  .tip {
+    position: absolute; z-index: 30; left: calc(100% + 12px); top: 50%; transform: translateY(-50%);
+    width: 264px; padding: 7px 10px; border-radius: 8px;
+    background: #1f1f22; color: #fff;
+    font-size: 12px; line-height: 1.5; font-weight: 400;
+    box-shadow: 0 10px 28px rgba(16, 16, 22, .22);
+  }
+  .tip::before {
+    content: ""; position: absolute; right: 100%; top: calc(50% - 5px);
+    border: 5px solid transparent; border-right-color: #1f1f22;
+  }
+
+  /* ---------- added-model rows ---------- */
+  .rows { border-top: 1px solid var(--dsw-alias-border-l1); }
+  .row { display: flex; align-items: center; gap: 16px; padding: 15px 20px; }
+  .row + .row { border-top: 1px solid var(--dsw-alias-border-l1); }
+  .row.is-hover { background: var(--dsw-alias-bg-layer-2); }
+  .row-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .row-name { display: flex; align-items: center; gap: 8px; }
+  .row-name .mid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; letter-spacing: -.01em; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 6px;
+    border-radius: 5px; background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-secondary); font-size: 11px; white-space: nowrap;
+  }
+  .row.is-hover .badge { background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); }
+  .badge svg { color: var(--dsw-alias-state-idle-primary); }
+  .tag-default {
+    display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 6px;
+    border-radius: 5px; background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    color: var(--dsw-alias-label-primary); font-size: 11px; font-weight: 500;
+  }
+  .tag-default svg { color: var(--dsw-alias-label-primary); }
+  .row-meta { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .row-meta b { color: var(--dsw-alias-label-primary); font-weight: 500; }
+  .row-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; opacity: 0; }
+  .row.is-hover .row-actions { opacity: 1; }
+  .row-act {
+    height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent;
+    font-family: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary);
+    cursor: pointer; white-space: nowrap;
+  }
+  .row-act:hover { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 1px 2px rgba(24, 24, 30, .08); }
+  .row-act.danger { color: var(--dsw-alias-state-error-primary); }
+  .row-act.danger:hover { background: #fdf2f2; color: var(--dsw-alias-state-error-primary); box-shadow: none; }
+
+  /* ---------- empty state ---------- */
+  .empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 40px 20px 42px; border-top: 1px solid var(--dsw-alias-border-l1); }
+  .empty-icon {
+    width: 46px; height: 46px; border-radius: 50%;
+    background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .empty h3 { margin: 14px 0 0; font-size: 14px; font-weight: 600; }
+  .empty p { margin: 6px 0 0; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+  .empty .btn { margin-top: 18px; }
+
+  /* ---------- card footnote ---------- */
+  .card-note {
+    display: flex; align-items: center; gap: 6px;
+    padding: 11px 20px;
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    font-size: 11.5px; color: var(--dsw-alias-label-secondary);
+  }
+  .card-note svg { color: var(--dsw-alias-state-idle-primary); flex: none; }
+
+  /* ---------- collapsed rows ---------- */
+  .acc { overflow: hidden; }
+  .acc-row { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 16px 0 14px; }
+  .acc-row + .acc-row { border-top: 1px solid var(--dsw-alias-border-l1); }
+  .acc-chev { color: var(--dsw-alias-label-secondary); flex: none; }
+  .acc-title { font-size: 13px; font-weight: 500; }
+  .acc-val { display: flex; align-items: center; gap: 7px; margin-left: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .acc-val .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+  .acc-val .mono { font-size: 11.5px; }
+  .acc-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .acc-ok { display: inline-flex; align-items: center; gap: 5px; color: var(--dsw-alias-state-success-primary); font-size: 11.5px; }
+  .acc-ok::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .switch { width: 36px; height: 20px; border-radius: 999px; background: var(--dsw-alias-brand-primary); position: relative; flex: none; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 18px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-mark">
+        <svg width="19" height="19" viewBox="0 0 64 64" aria-hidden="true">
+          <path fill="currentColor" d="M20.5 48h24.2c6.8 0 12.3-5.1 12.3-11.6 0-6.2-5-11.1-11.4-11.6C43.9 18.4 38.4 14 32 14c-7.1 0-13 5.2-13.9 12C12.3 26.6 8 31.4 8 37.1 8 43.4 13.4 48 20.5 48Z"/>
+        </svg>
+      </span>
+      <span class="brand-name">Ollama Cloud</span>
+    </div>
+
+    <div class="chips">
+      <span class="chip"><i class="dot"></i>已连接<span class="mono">ollama.com</span></span>
+      <span class="chip"><i class="dot is-idle"></i>未接入模型</span>
+      <span class="chip"><i class="dot"></i>搜索已开启</span>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+
+  <section class="card card-main">
+    <div class="card-head">
+      <div class="card-head-title">
+        <h2 class="card-title">模型</h2>
+        <span class="info">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.8"/><path d="M8 7.2v3.5"/><circle cx="8" cy="5.1" r=".8" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+      </div>
+      <div class="card-head-right">
+        <div class="default-line">
+          <span>当前会话默认</span>
+          <span class="unset">未设置</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="empty">
+      <div class="empty-icon">
+        <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true">
+          <path fill="currentColor" d="M20.5 48h24.2c6.8 0 12.3-5.1 12.3-11.6 0-6.2-5-11.1-11.4-11.6C43.9 18.4 38.4 14 32 14c-7.1 0-13 5.2-13.9 12C12.3 26.6 8 31.4 8 37.1 8 43.4 13.4 48 20.5 48Z"/>
+        </svg>
+      </div>
+      <h3>还没有接入模型</h3>
+      <p>接入后即可在会话里选择 Ollama 的云端模型</p>
+      <button class="btn btn-primary">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+        添加模型
+      </button>
+    </div>
+
+    <div class="card-note">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M8 7.2v3.5"/><circle cx="8" cy="5.1" r=".8" fill="currentColor" stroke="none"/></svg>
+      只显示已接入的模型；添加时会读取所选模型的上下文与最大输出。
+    </div>
+  </section>
+
+  <section class="card acc">
+    <div class="acc-row">
+      <span class="acc-chev">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 4.2 10.1 8l-3.8 3.8"/></svg>
+      </span>
+      <span class="acc-title">连接与凭据</span>
+      <span class="acc-val"><i class="dot"></i>已连接 · <span class="mono">ollama.com</span> · 密钥已保存</span>
+      <span class="acc-right">
+        <button class="btn btn-ghost btn-xs">测试连接</button>
+      </span>
+    </div>
+    <div class="acc-row">
+      <span class="acc-chev">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 4.2 10.1 8l-3.8 3.8"/></svg>
+      </span>
+      <span class="acc-title">网页搜索</span>
+      <span class="acc-val"><i class="dot"></i>已开启 · <span class="mono">web_search</span> 使用 Ollama</span>
+      <span class="acc-right"><span class="switch" role="switch" aria-checked="true"></span></span>
+    </div>
+    <div class="acc-row">
+      <span class="acc-chev">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 4.2 10.1 8l-3.8 3.8"/></svg>
+      </span>
+      <span class="acc-title">诊断</span>
+      <span class="acc-val"><span>最近延迟 1.2 s</span><span class="acc-ok">连通正常</span></span>
+      <span class="acc-right">
+        <button class="btn btn-ghost btn-xs">搜索测试</button>
+        <button class="btn btn-ghost btn-xs">试运行</button>
+      </span>
+    </div>
+  </section>
+
+</main>
+
+</body>
+</html>

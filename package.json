@@ -1,0 +1,55 @@
+{
+  "name": "@hihanley/dsh-ollama-cloud",
+  "version": "0.2.5",
+  "private": true,
+  "type": "module",
+  "description": "Ollama Cloud for DeepSeek Harness: OpenAI-compatible model route, Ollama web search backend, and a sidebar panel.",
+  "license": "MIT",
+  "author": "hanley",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hihanley/dsh-ollama-cloud.git"
+  },
+  "homepage": "https://github.com/hihanley/dsh-ollama-cloud#readme",
+  "bugs": {
+    "url": "https://github.com/hihanley/dsh-ollama-cloud/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "ollama",
+    "ollama-cloud",
+    "web-search",
+    "provider"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "docs",
+    "design"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "engines": {
+    "node": ">=22.19"
+  }
+}

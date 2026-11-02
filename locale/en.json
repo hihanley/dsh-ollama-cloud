@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ollama Cloud",
+    "description": "Cloud models over the OpenAI-compatible API, plus Ollama's web search backend and a status panel in the sidebar."
+  }
+}

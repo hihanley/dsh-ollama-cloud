@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama Cloud · 方案 C · 表格为中心</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #f6f6f7;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #f2f2f3;
+    --dsw-alias-bg-overlay: #ffffff;
+    --dsw-alias-border-l1: #e6e6e8;
+    --dsw-alias-border-l2: #d9d9dc;
+    --dsw-alias-label-primary: #1a1a1c;
+    --dsw-alias-label-secondary: #6e6e76;
+    --dsw-alias-brand-primary: #1a1a1c;
+    --dsw-alias-state-success-primary: #17a34a;
+    --dsw-alias-state-error-primary: #d33;
+    --dsw-alias-state-idle-primary: #9a9aa2;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  body {
+    position: relative; margin: 0; width: 960px; min-height: 700px;
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px; line-height: 1.5;
+  }
+  svg { display: block; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  /* ---------- buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 30px; padding: 0 11px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font-family: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  }
+  .btn:hover { background: var(--dsw-alias-bg-layer-2); }
+  .btn-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: #fff; }
+  .btn-primary:hover { background: #000; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+  .btn-ghost:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+  .btn-xs { height: 24px; padding: 0 8px; font-size: 11.5px; border-radius: 6px; }
+
+  /* ---------- top bar ---------- */
+  .topbar {
+    height: 52px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 20px; background: var(--dsw-alias-bg-base);
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    position: relative; z-index: 40;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .brand .mark { color: var(--dsw-alias-label-primary); opacity: .9; }
+  .brand-name { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+  .crumb { display: flex; align-items: center; gap: 8px; margin-left: 4px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+  .crumb::before { content: ""; width: 1px; height: 12px; background: var(--dsw-alias-border-l2); }
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+  .acct {
+    display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px 0 8px;
+    border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+    font-family: inherit; font-size: 12.5px; cursor: pointer;
+    box-shadow: 0 1px 2px rgba(24, 24, 30, .04);
+  }
+  .acct .acct-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+  .acct svg { color: var(--dsw-alias-label-secondary); }
+
+  /* ---------- popover ---------- */
+  .popover {
+    position: absolute; top: 58px; right: 20px; width: 268px; z-index: 60;
+    background: var(--dsw-alias-bg-overlay);
+    border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
+    box-shadow: 0 18px 40px rgba(20, 20, 26, .14), 0 2px 6px rgba(20, 20, 26, .06);
+    padding: 12px;
+  }
+  .pop-head { display: flex; align-items: center; gap: 7px; }
+  .pop-head strong { font-size: 13px; font-weight: 600; }
+  .pop-head .btn { margin-left: auto; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); flex: none; }
+  .pop-line { display: flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .pop-line svg { color: var(--dsw-alias-state-idle-primary); }
+  .pop-endpoint {
+    margin-top: 8px; height: 28px; display: flex; align-items: center; padding: 0 8px;
+    border-radius: 7px; background: var(--dsw-alias-bg-layer-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--dsw-alias-label-primary);
+  }
+  .pop-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--dsw-alias-border-l1);
+  }
+  .pop-ok { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+  .pop-ok .dot { background: var(--dsw-alias-state-success-primary); }
+
+  /* ---------- canvas ---------- */
+  .canvas {
+    width: 700px; min-height: 648px; padding: 22px 36px 16px 20px;
+    display: flex; flex-direction: column;
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .page-head { display: flex; align-items: flex-end; gap: 14px; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.012em; }
+  .head-meta { display: flex; align-items: center; gap: 6px; padding-bottom: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .head-meta code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+    padding: 2px 6px; border-radius: 5px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  }
+
+  .toolbar { display: flex; align-items: center; gap: 9px; margin-top: 14px; }
+  .search { position: relative; width: 214px; flex: none; }
+  .search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--dsw-alias-state-idle-primary); }
+  .search input {
+    width: 100%; height: 30px; padding: 0 10px 0 27px;
+    border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+    font-family: inherit; font-size: 12px;
+  }
+  .search input::placeholder { color: var(--dsw-alias-state-idle-primary); }
+  .search input:focus { outline: none; border-color: var(--dsw-alias-border-l2); }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); gap: 2px; }
+  .seg span { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+  .seg span.on { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 1px 2px rgba(24, 24, 30, .08); font-weight: 500; }
+  .toolbar-meta { margin-left: auto; font-size: 11px; color: var(--dsw-alias-state-idle-primary); }
+
+  /* ---------- dense table ---------- */
+  table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; margin-top: 14px; }
+  thead th {
+    height: 32px; padding: 0 10px; text-align: left;
+    font-size: 11.5px; font-weight: 500; color: var(--dsw-alias-label-secondary);
+    background: var(--dsw-alias-bg-layer-2);
+    border-top: 1px solid var(--dsw-alias-border-l1);
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  thead th:first-child { border-radius: 8px 0 0 0; padding-left: 12px; }
+  thead th:last-child { border-radius: 0 8px 0 0; }
+  tbody td { height: 40px; padding: 0 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); font-size: 12px; }
+  tbody td:first-child { padding-left: 12px; }
+  tbody tr.is-hover td { background: var(--dsw-alias-bg-layer-2); }
+  tbody tr.is-hover td:first-child { border-radius: 8px 0 0 8px; }
+  tbody tr.is-hover td:last-child { border-radius: 0 8px 8px 0; }
+  .c-check { width: 34px; }
+  .c-model { width: 236px; }
+  .c-num { width: 64px; font-variant-numeric: tabular-nums; }
+  .c-num2 { width: 70px; font-variant-numeric: tabular-nums; }
+  .c-caps { width: 118px; }
+  .c-act { width: 122px; }
+  .num.is-dim { color: var(--dsw-alias-state-idle-primary); }
+
+  .cb { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); }
+  .cb.on { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+  .mid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; letter-spacing: -.01em; }
+  .mcell { display: flex; align-items: center; gap: 6px; }
+  .tag-live { display: inline-flex; align-items: center; height: 17px; padding: 0 5px; border-radius: 4px; background: #e9f7ee; color: #137a3a; font-size: 10.5px; font-weight: 500; }
+  .caps { display: flex; gap: 5px; align-items: center; }
+  .cap { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 10.5px; white-space: nowrap; }
+  .cap svg { color: var(--dsw-alias-state-idle-primary); }
+  .row-actions { display: none; align-items: center; gap: 2px; justify-content: flex-end; }
+  tbody tr.is-hover .row-actions { display: flex; }
+  .row-act {
+    height: 24px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent;
+    font-family: inherit; font-size: 11.5px; color: var(--dsw-alias-label-secondary); cursor: pointer; white-space: nowrap;
+  }
+  .row-act:hover { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 1px 2px rgba(24, 24, 30, .08); }
+  .row-act.primary { color: var(--dsw-alias-label-primary); font-weight: 500; }
+
+  /* ---------- action bar ---------- */
+  .actionbar {
+    margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 10px 9px 14px; border-radius: 12px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    box-shadow: 0 10px 30px rgba(24, 24, 30, .07), 0 1px 2px rgba(24, 24, 30, .04);
+  }
+  .ab-left { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .ab-left strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+  .ab-sep { width: 1px; height: 12px; background: var(--dsw-alias-border-l2); }
+  .ab-right { display: flex; align-items: center; gap: 6px; }
+
+  /* ---------- diagnostics drawer ---------- */
+  .drawer {
+    position: absolute; top: 222px; right: 0; bottom: 0; width: 260px;
+    background: var(--dsw-alias-bg-layer-1);
+    border-left: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 14px 0 0 0;
+    box-shadow: -18px 0 36px rgba(24, 24, 30, .07);
+    padding: 13px 14px 14px; display: flex; flex-direction: column;
+    z-index: 30;
+  }
+  .d-head { display: flex; align-items: center; gap: 6px; }
+  .d-head svg.diag { color: var(--dsw-alias-label-secondary); }
+  .d-title { font-size: 12.5px; font-weight: 600; }
+  .d-close {
+    margin-left: auto; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer;
+  }
+  .d-close:hover { background: var(--dsw-alias-bg-layer-2); }
+  .d-block { margin-top: 14px; }
+  .d-label { font-size: 11.5px; font-weight: 500; color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
+  .d-field { display: flex; gap: 6px; }
+  .d-input {
+    flex: 1; min-width: 0; height: 28px; padding: 0 8px;
+    border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px;
+    background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+    font-family: inherit; font-size: 11.5px;
+  }
+  .d-input::placeholder { color: var(--dsw-alias-state-idle-primary); }
+  .d-field .btn { height: 28px; }
+  .d-ok { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+  .d-ok .dot { width: 5px; height: 5px; }
+  .d-chip {
+    display: inline-flex; align-items: center; height: 22px; padding: 0 7px; margin-bottom: 7px;
+    border-radius: 5px; background: var(--dsw-alias-bg-layer-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--dsw-alias-label-primary);
+  }
+  .d-answer { margin-top: 8px; padding: 8px 9px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+  .d-answer .hd { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--dsw-alias-label-secondary); }
+  .d-answer p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.55; color: var(--dsw-alias-label-primary); }
+  .d-div { height: 1px; background: var(--dsw-alias-border-l1); margin: 14px 0 0; }
+  .d-bottom { margin-top: auto; }
+  .d-log { display: flex; align-items: center; gap: 7px; height: 26px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+  .d-log .dot { width: 5px; height: 5px; }
+  .d-log .t { margin-left: auto; color: var(--dsw-alias-state-idle-primary); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">
+      <svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true">
+        <path fill="currentColor" d="M20.5 48h24.2c6.8 0 12.3-5.1 12.3-11.6 0-6.2-5-11.1-11.4-11.6C43.9 18.4 38.4 14 32 14c-7.1 0-13 5.2-13.9 12C12.3 26.6 8 31.4 8 37.1 8 43.4 13.4 48 20.5 48Z"/>
+      </svg>
+    </span>
+    <span class="brand-name">Ollama Cloud</span>
+    <span class="crumb">模型</span>
+  </div>
+  <div class="top-actions">
+    <button class="btn">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2.9 8a5.2 5.2 0 0 1 9-3.6L13.5 6"/><path d="M13.6 2.9v3.4h-3.4"/>
+        <path d="M13.1 8a5.2 5.2 0 0 1-9 3.6L2.5 10"/><path d="M2.4 13.1v-3.4H5.8"/>
+      </svg>
+      刷新模型
+    </button>
+    <button class="acct">
+      <span class="acct-dot"></span>
+      ollama.com
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>
+    </button>
+  </div>
+</header>
+
+<div class="popover">
+  <div class="pop-head">
+    <span class="dot"></span>
+    <strong>已连接</strong>
+    <button class="btn btn-ghost btn-xs">更换</button>
+  </div>
+  <div class="pop-line">
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="3.4" y="7" width="9.2" height="6.2" rx="1.6"/><path d="M5.7 7V5.4a2.3 2.3 0 0 1 4.6 0V7"/></svg>
+    密钥已保存
+  </div>
+  <div class="pop-endpoint">ollama.com/v1</div>
+  <div class="pop-foot">
+    <span class="pop-ok"><span class="dot"></span>连通正常 · 128 ms</span>
+    <button class="btn btn-ghost btn-xs">测试连接</button>
+  </div>
+</div>
+
+<main class="canvas">
+  <div class="page-head">
+    <h1>模型</h1>
+    <div class="head-meta">当前会话默认 <code>ollama / deepseek-v4.1-flash:1017</code></div>
+  </div>
+
+  <div class="toolbar">
+    <label class="search">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.6 13.6"/></svg>
+      <input type="text" placeholder="搜索模型名称" value="">
+    </label>
+    <div class="seg"><span class="on">全部</span><span>视觉</span><span>思考</span></div>
+    <span class="toolbar-meta">上次刷新 · 刚刚</span>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="c-check"><span class="cb"></span></th>
+        <th class="c-model">模型</th>
+        <th class="c-num">上下文</th>
+        <th class="c-num2">最大输出</th>
+        <th class="c-caps">能力</th>
+        <th class="c-act"></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">beam</span></td>
+        <td class="num">1M</td>
+        <td class="num">128K</td>
+        <td><span class="caps"><span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>思考</span></span></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">clef:27b</span></td>
+        <td class="num">64K</td>
+        <td class="num is-dim">—</td>
+        <td><span class="caps"><span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8S4.2 3.9 8 3.9 14.2 8 14.2 8 11.8 12.1 8 12.1 1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/></svg>视觉</span></span></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">deepseek-v4-pro:0813</span></td>
+        <td class="num">128K</td>
+        <td class="num">64K</td>
+        <td></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">deepseek-v4.1-flash</span></td>
+        <td class="num">128K</td>
+        <td class="num is-dim">—</td>
+        <td></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr>
+        <td><span class="cb on"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m3.4 8.4 3 3 6.2-6.6"/></svg></span></td>
+        <td><span class="mcell"><span class="mid">deepseek-v4.1-flash:1017</span><span class="tag-live">已接入</span></span></td>
+        <td class="num">1M</td>
+        <td class="num">384K</td>
+        <td><span class="caps">
+          <span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8S4.2 3.9 8 3.9 14.2 8 14.2 8 11.8 12.1 8 12.1 1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/></svg>视觉</span>
+          <span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>思考</span>
+        </span></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr class="is-hover">
+        <td><span class="cb"></span></td>
+        <td><span class="mid">gemma4:31b</span></td>
+        <td class="num">256K</td>
+        <td class="num">256K</td>
+        <td><span class="caps">
+          <span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8S4.2 3.9 8 3.9 14.2 8 14.2 8 11.8 12.1 8 12.1 1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/></svg>视觉</span>
+          <span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>思考</span>
+        </span></td>
+        <td class="c-act">
+          <div class="row-actions">
+            <button class="row-act primary">加入接入</button>
+            <button class="row-act">详情</button>
+          </div>
+        </td>
+      </tr>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">glm-5.2</span></td>
+        <td class="num">1M</td>
+        <td class="num">128K</td>
+        <td><span class="caps"><span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>思考</span></span></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">glm-5.3</span></td>
+        <td class="num">1M</td>
+        <td class="num">1M</td>
+        <td><span class="caps"><span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>思考</span></span></td>
+        <td class="c-act"></td>
+      </tr>
+      <tr>
+        <td><span class="cb"></span></td>
+        <td><span class="mid">glm-5.3-flash</span></td>
+        <td class="num">1M</td>
+        <td class="num">1M</td>
+        <td><span class="caps">
+          <span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8S4.2 3.9 8 3.9 14.2 8 14.2 8 11.8 12.1 8 12.1 1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/></svg>视觉</span>
+          <span class="cap"><svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5Z"/></svg>思考</span>
+        </span></td>
+        <td class="c-act"></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="actionbar">
+    <div class="ab-left">
+      已选 <strong>1</strong> 个 <span class="ab-sep"></span> 接入 <strong>1</strong> 个
+    </div>
+    <div class="ab-right">
+      <button class="btn btn-ghost">取消</button>
+      <button class="btn btn-primary">同步模型</button>
+    </div>
+  </div>
+</main>
+
+<aside class="drawer">
+  <div class="d-head">
+    <svg class="diag" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 8h2.7L6.2 4l3 8 2-4h3"/></svg>
+    <span class="d-title">诊断</span>
+    <button class="d-close">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </div>
+
+  <div class="d-block">
+    <div class="d-label">搜索测试</div>
+    <div class="d-field">
+      <input class="d-input" type="text" placeholder="例如：Ollama 新的调度引擎">
+      <button class="btn btn-xs">测试搜索</button>
+    </div>
+    <div class="d-ok"><span class="dot"></span>连通正常 · 412 ms · 3 条结果</div>
+  </div>
+
+  <div class="d-div"></div>
+
+  <div class="d-block">
+    <div class="d-label">试运行</div>
+    <span class="d-chip">ollama / deepseek-v4.1-flash:1017</span>
+    <div class="d-field">
+      <input class="d-input" type="text" placeholder="用一句话介绍你自己。">
+      <button class="btn btn-xs btn-primary">试运行</button>
+    </div>
+    <div class="d-answer">
+      <div class="hd"><span class="dot"></span>连通正常 · 236 ms</div>
+      <p>你好，我是 deepseek-v4.1-flash:1017，可以看图、推理，也能写代码。</p>
+    </div>
+  </div>
+
+  <div class="d-bottom">
+    <div class="d-div"></div>
+    <div class="d-block">
+      <div class="d-label">最近</div>
+      <div class="d-log"><span class="dot"></span>搜索测试<span class="t">2 分钟前</span></div>
+      <div class="d-log"><span class="dot"></span>试运行<span class="t">刚刚</span></div>
+      <div class="d-log"><span class="dot"></span>测试连接<span class="t">8 分钟前</span></div>
+    </div>
+  </div>
+</aside>
+
+</body>
+</html>

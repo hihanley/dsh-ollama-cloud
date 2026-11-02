@@ -1,0 +1,15 @@
+- insert:
+    - id: ollama-cloud
+      name: '@hihanley/dsh-ollama-cloud'
+      config:
+        baseURL: https://ollama.com/v1
+        apiBase: https://ollama.com/api
+        apiKeyEnv: OLLAMA_API_KEY
+        routeId: ollama
+        routeName: Ollama Cloud
+        autoInstallRoute: false
+        # Web search is offered, but whether it is used is the panel switch: the `web`
+        # row's `searchProvider` value. This row never rewrites that value at boot.
+        search:
+          enabled: true
+          maxResults: 5
