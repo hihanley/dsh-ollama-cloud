@@ -20,7 +20,7 @@
  * (`WebError`, `credentialRef`) are attempted dynamically with plain fallbacks.
  */
 
-const VERSION = '0.2.5'
+const VERSION = '0.3.0'
 const PLUGIN_NAME = 'ollama-cloud'
 const ROUTE_ID = 'ollama'
 const SEARCH_PROVIDER_ID = 'ollama-cloud'
@@ -36,6 +36,11 @@ const CATALOG_TTL_MS = 5 * 60 * 1000
 const CAPABILITY_TTL_MS = 24 * 60 * 60 * 1000
 const SHOW_TIMEOUT_MS = 5_000
 const PROBE_TIMEOUT_MS = 8_000
+/** `/api/balance` cache: the panel polls every 60 s and several panels share one reading. */
+const USAGE_CACHE_TTL_MS = 30_000
+/** Upstream allows 10 requests/minute per user (all keys and devices), so a manual refresh obeys the same budget. */
+const USAGE_MIN_INTERVAL_MS = 6_000
+const USAGE_TIMEOUT_MS = 15_000
 /** Resolve this many selected models at a time; batches run serially, members in parallel. */
 const RESOLVE_BATCH_SIZE = 5
 /** Hard ceiling on one `POST /models/add`, so a 1 MB body cannot fan out into thousands of upstream calls. */
@@ -56,10 +61,19 @@ const state = {
   catalog: [],
   catalogFetchedAt: 0,
   lastError: null,
+  /**
+   * Last `/usage` reading. `fetchedAt` ages the payload for the TTL; `attemptedAt` is the last
+   * upstream `/balance` attempt (failures included), which is what the manual-refresh floor
+   * measures.
+   */
+  usage: { payload: null, fetchedAt: 0, attemptedAt: 0 },
 }
 
 /** `Map<id, { contextWindow, maxTokens, input, reasoningEfforts, probeFailed, degraded, note, at }>`. */
 const capabilityCache = new Map()
+
+/** In-flight `/balance` read, shared by concurrent panel requests so a burst costs one call. */
+let usageInflight = null
 
 let WebErrorClass
 let credentialRefFn
@@ -960,6 +974,155 @@ async function probe(host) {
   return result
 }
 
+/** A non-null, non-array object; the shape guard used by the whole `/balance` normalizer. */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Dollar amounts: only a finite number survives, anything else (missing/string) becomes `null`. */
+function usageUsd(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/**
+ * One rolling window (`included.session` / `included.weekly`). `remaining_percent` is the
+ * *remaining* share, so it is read as-is, then clamped to [0, 100] and rounded to an integer
+ * for the card's percentage. A window without a usable percentage has nothing to render and
+ * becomes `null`, which the client already shows as "no data"; `resets_at` is optional.
+ */
+function normalizeUsageWindow(raw) {
+  if (!isPlainObject(raw)) return null
+  // JSON `null` must not coerce to 0: that would paint a red "0% left" bar for a window the
+  // server simply did not report. Only a real number counts.
+  const remaining = raw.remaining_percent
+  if (typeof remaining !== 'number' || !Number.isFinite(remaining)) return null
+  return {
+    remainingPercent: Math.min(100, Math.max(0, Math.round(remaining))),
+    resetsAt: typeof raw.resets_at === 'string' && raw.resets_at.length > 0 ? raw.resets_at : null,
+  }
+}
+
+/** A period boundary string, or `null` when upstream omitted it. */
+function usageTimestamp(value) {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/**
+ * Normalize `GET /api/balance` into the card's shape (contract §2.2). One endpoint serves two
+ * account generations: legacy plans report rolling `session` (5 h) / `weekly` windows as
+ * remaining percentages, credit plans report a monthly dollar allowance. Classification is
+ * shape-based — a window object means legacy, a numeric `allowance_usd` means credits — and
+ * anything else answers `plan: "unknown"` with every reading null (including `fetchedAt`),
+ * so the card can say "unrecognized account" instead of failing the request.
+ */
+function normalizeBalance(body, fetchedAt) {
+  const included = isPlainObject(body?.included) ? body.included : {}
+  const purchased = isPlainObject(body?.purchased) ? body.purchased : {}
+  const purchasedUsd = usageUsd(purchased.balance_usd)
+  if (isPlainObject(included.session) || isPlainObject(included.weekly)) {
+    return {
+      ok: true,
+      available: true,
+      plan: 'legacy',
+      fetchedAt,
+      session: normalizeUsageWindow(included.session),
+      weekly: normalizeUsageWindow(included.weekly),
+      credits: null,
+      purchasedUsd,
+    }
+  }
+  // A credit-shaped body: at least one dollar amount. `allowance_usd` is what the card needs
+  // for a bar, but a balance alone still classifies the account (the client then shows the
+  // amount without inventing a percentage).
+  if (Number.isFinite(included.allowance_usd) || Number.isFinite(included.balance_usd)) {
+    const period = isPlainObject(included.period) ? included.period : {}
+    return {
+      ok: true,
+      available: true,
+      plan: 'credits',
+      fetchedAt,
+      session: null,
+      weekly: null,
+      credits: {
+        remainingUsd: usageUsd(included.balance_usd),
+        allowanceUsd: usageUsd(included.allowance_usd),
+        periodFrom: usageTimestamp(period.from),
+        periodUntil: usageTimestamp(period.until),
+      },
+      purchasedUsd,
+    }
+  }
+  return {
+    ok: true,
+    available: true,
+    plan: 'unknown',
+    fetchedAt: null,
+    session: null,
+    weekly: null,
+    credits: null,
+    purchasedUsd: null,
+  }
+}
+
+/**
+ * `GET /usage`: the card's data source. No key is a normal answer (`reason: "no_key"`), not an
+ * error, so the panel can prompt for a key without a red banner.
+ *
+ * The cache exists because the panel polls every 60 s and every open panel shares the same
+ * upstream budget: 10 requests/minute per user across all keys and devices. `?refresh=1` skips
+ * the TTL, but never the 6 s floor measured from the last upstream attempt (failures count),
+ * so holding the refresh button cannot exhaust the quota. A request inside the floor is only
+ * served from the cache — with no reading yet, the first fetch has to happen.
+ *
+ * Upstream failures are thrown as `httpError` and mapped by the route, never recorded in
+ * `state.lastError`: a usage hiccup belongs inside the card and must not raise the panel's
+ * global error banner (contract §2.1.4).
+ */
+async function readUsage(host, refresh) {
+  const { ctx, opts } = host()
+  const key = await resolveApiKey(ctx, opts)
+  if (key === undefined) return { ok: true, available: false, reason: 'no_key', plan: 'none' }
+  const now = Date.now()
+  const cached = state.usage.payload
+  const ttlFresh = cached !== null && now - state.usage.fetchedAt < USAGE_CACHE_TTL_MS
+  const withinFloor = now - state.usage.attemptedAt < USAGE_MIN_INTERVAL_MS
+  // `?refresh=1` skips the TTL but never the 6 s floor; a normal GET is served from the TTL
+  // cache. Serving a stale reading inside the floor (only possible after a failed refresh)
+  // beats answering with an error the card would have to explain.
+  if (cached !== null && (refresh ? withinFloor : ttlFresh)) return { ...cached, fromCache: true }
+  // Concurrent callers (several panels, or a save plus the 60 s poll) share one upstream call.
+  if (usageInflight !== null) return usageInflight
+  if (withinFloor) {
+    if (cached !== null) return { ...cached, fromCache: true }
+    throw httpError(429, '查询过于频繁，请稍后重试', 'RATE_LIMITED')
+  }
+  state.usage.attemptedAt = now
+  usageInflight = (async () => {
+    let body
+    try {
+      body = await requestJson(`${opts.apiBase}/balance`, { key, timeoutMs: USAGE_TIMEOUT_MS })
+    } catch (error) {
+      // Map by upstream status: a rejected key and a rate limit are distinct, actionable states
+      // for the card; everything else keeps `requestJson`'s message (contract §2.3).
+      if (error?.status === 401 || error?.status === 403) {
+        throw httpError(502, `API Key 无效或没有权限（HTTP ${error.status}）`, 'KEY_INVALID')
+      }
+      if (error?.status === 429) throw httpError(429, '查询过于频繁，请稍后重试', 'RATE_LIMITED')
+      throw httpError(502, error instanceof Error ? error.message : String(error))
+    }
+    const fetchedAt = Date.now()
+    const payload = normalizeBalance(body, fetchedAt)
+    state.usage.payload = payload
+    state.usage.fetchedAt = fetchedAt
+    return payload
+  })()
+  try {
+    return await usageInflight
+  } finally {
+    usageInflight = null
+  }
+}
+
 /**
  * `POST /models/add`: dedupe against installed ids, resolve only the selected ids, then
  * write the whole model list in one atomic edit. Stream mode emits one line per settled
@@ -1131,6 +1294,19 @@ function createApiHandler(host) {
 
       if (method === 'GET' && action === 'status') return sendJson(response, 200, await readStatus(host))
 
+      if (method === 'GET' && action === 'usage') {
+        try {
+          return sendJson(response, 200, await readUsage(host, url.searchParams.get('refresh') === '1'))
+        } catch (error) {
+          // Answer here instead of rethrowing: the generic catch records `state.lastError`,
+          // and a usage failure must stay inside the usage card (contract §2.1.4).
+          return sendJson(response, Number.isInteger(error?.httpStatus) ? error.httpStatus : 502, {
+            ...(typeof error?.code === 'string' && error.code.length > 0 ? { code: error.code } : {}),
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+
       if (method === 'GET' && action === 'catalog') {
         const key = await resolveApiKey(ctx, opts)
         if (key === undefined) return sendJson(response, 400, { error: `没有 ${opts.apiKeyEnv}，先保存 API Key` })
@@ -1188,6 +1364,9 @@ function createApiHandler(host) {
         if (value.length === 0) return sendJson(response, 400, { error: 'API key is empty' })
         await storeApiKey(ctx, opts, value)
         state.lastError = null
+        // A new key may belong to another account or plan: drop the cached reading so the
+        // panel's immediate post-save pull reflects the new credentials instead of the old.
+        state.usage = { payload: null, fetchedAt: 0, attemptedAt: 0 }
         return sendJson(response, 200, await readStatus(host))
       }
 

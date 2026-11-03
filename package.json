@@ -1,6 +1,6 @@
 {
   "name": "@hihanley/dsh-ollama-cloud",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Ollama Cloud for DeepSeek Harness: OpenAI-compatible model route, Ollama web search backend, and a sidebar panel.",

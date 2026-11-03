@@ -5,6 +5,15 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const API = '/ollama-cloud/api'
 
+    // Last successful `/usage` reading, kept outside the component so leaving the panel and
+    // coming back paints the previous numbers immediately (with their timestamp) while the
+    // background refresh runs, instead of showing the loading skeleton on every visit.
+    let usageMemo = null
+
+    // Keep the busy state on screen at least this long: a cached round-trip takes a few
+    // milliseconds, and without a floor rapid clicks make the refresh button blink on/off.
+    const USAGE_BUSY_MIN_MS = 600
+
     const DICT = {
       zh: {
         title: 'Ollama Cloud',
@@ -90,6 +99,35 @@ window.__ModuleLoader__.load({
         catalogNoMatch: '没有匹配的模型',
         skeleton: '正在加载模型列表…',
         streamIncomplete: '连接中断，请重试。',
+        usageTitle: '用量与限额',
+        usageInfo: '老套餐的 5 小时窗口与每周限额来自 ollama.com 的余额接口；剩余百分比越低越接近上限。',
+        usageNoKey: '保存 API Key 后显示用量与限额。',
+        usageLoading: '正在读取用量…',
+        usageUpdated: t => `更新于 ${t}`,
+        usageRefresh: '刷新用量',
+        usageRefreshing: '刷新中…',
+        usageRetry: '重试',
+        planLegacy: '老套餐 · 5 小时 / 每周',
+        planCredits: '按量额度',
+        planUnknown: '未知套餐',
+        usageUnknown: '未识别账户类型，请检查 API Key 或套餐。',
+        sessionLabel: '5 小时窗口',
+        weeklyLabel: '每周限额',
+        creditLabel: '本月剩余额度',
+        purchasedLabel: '已购余额',
+        remainingText: percent => `剩余 ${percent}%`,
+        usedAmount: amount => `已用 ${amount}`,
+        usedLabel: '已用',
+        noData: '暂无数据',
+        resetsSoon: '即将重置',
+        resetInMinutes: m => `${m} 分钟后重置`,
+        resetInHours: (h, m) => `${h} 小时 ${m} 分后重置`,
+        resetInDays: (d, h) => `${d} 天 ${h} 小时后重置`,
+        usageSource: '数据来自 ollama.com /api/balance，每 60 秒自动刷新。',
+        usageKeyInvalid: 'API Key 无效或没有权限。',
+        usageRateLimited: '查询过于频繁，请稍后再试。',
+        resetAtLabel: '重置时间',
+        staleUsage: '刷新失败，显示上次数据。',
       },
       en: {
         title: 'Ollama Cloud',
@@ -175,6 +213,35 @@ window.__ModuleLoader__.load({
         catalogNoMatch: 'No matching models',
         skeleton: 'Loading model list…',
         streamIncomplete: 'The connection dropped. Try again.',
+        usageTitle: 'Usage & limits',
+        usageInfo: 'Legacy plans report a 5-hour window and a weekly limit from ollama.com; lower remaining means closer to the cap.',
+        usageNoKey: 'Save an API key to show usage and limits.',
+        usageLoading: 'Loading usage…',
+        usageUpdated: t => `Updated ${t}`,
+        usageRefresh: 'Refresh usage',
+        usageRefreshing: 'Refreshing…',
+        usageRetry: 'Retry',
+        planLegacy: 'Legacy plan · 5h / weekly',
+        planCredits: 'Usage credits',
+        planUnknown: 'Unknown plan',
+        usageUnknown: 'Unrecognized account type; check the API key or plan.',
+        sessionLabel: '5-hour window',
+        weeklyLabel: 'Weekly limit',
+        creditLabel: 'Included credits left',
+        purchasedLabel: 'Purchased balance',
+        remainingText: percent => `${percent}% left`,
+        usedAmount: amount => `${amount} used`,
+        usedLabel: 'used',
+        noData: 'No data',
+        resetsSoon: 'Resetting soon',
+        resetInMinutes: m => `resets in ${m}m`,
+        resetInHours: (h, m) => `resets in ${h}h ${m}m`,
+        resetInDays: (d, h) => `resets in ${d}d ${h}h`,
+        usageSource: 'Data from ollama.com /api/balance; refreshes every 60 seconds.',
+        usageKeyInvalid: 'The API key is invalid or lacks permission.',
+        usageRateLimited: 'Too many requests; try again shortly.',
+        resetAtLabel: 'Resets at',
+        staleUsage: 'Refresh failed; showing the previous reading.',
       },
     }
 
@@ -229,6 +296,72 @@ window.__ModuleLoader__.load({
       if (!Number.isFinite(number) || number < 0) return '—'
       if (number < 1000) return `${Math.max(0, Math.round(number))} ms`
       return `${(number / 1000).toFixed(1)} s`
+    }
+
+    function formatUsd(value) {
+      if (value === null || value === undefined || value === '') return '—'
+      const number = Number(value)
+      if (!Number.isFinite(number)) return '—'
+      return `$${number.toFixed(2)}`
+    }
+
+    // Local wall clock: `HH:MM` while it is still today, `MM-DD HH:MM` once the reset
+    // crosses midnight, so a weekly window never looks like it resets in a few hours.
+    function formatClock(value, now) {
+      if (value === null || value === undefined || value === '') return ''
+      const date = new Date(value)
+      if (!Number.isFinite(date.getTime())) return ''
+      const reference = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now())
+      const sameDay = date.getFullYear() === reference.getFullYear()
+        && date.getMonth() === reference.getMonth()
+        && date.getDate() === reference.getDate()
+      const options = sameDay
+        ? { hour: '2-digit', minute: '2-digit' }
+        : { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }
+      try {
+        return new Intl.DateTimeFormat(undefined, { ...options, hour12: false }).format(date)
+      } catch {
+        return ''
+      }
+    }
+
+    function clampPercent(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return null
+      return Math.min(100, Math.max(0, Math.round(number)))
+    }
+
+    // Thresholds are on *remaining*: a nearly spent window must read as danger.
+    function usageTone(percent) {
+      if (percent >= 40) return 'is-ok'
+      if (percent >= 15) return 'is-warn'
+      return 'is-low'
+    }
+
+    function usageCountdown(d, resetsAt, now) {
+      if (resetsAt === null || resetsAt === undefined || resetsAt === '') return ''
+      const target = new Date(resetsAt).getTime()
+      if (!Number.isFinite(target)) return ''
+      const reference = Number.isFinite(Number(now)) ? Number(now) : Date.now()
+      const remainingMs = target - reference
+      if (remainingMs <= 0) return d.resetsSoon
+      // Split the ceiling number of minutes so an exact "2h 13m" never renders as "2h 12m"
+      // just because a few milliseconds have already elapsed.
+      const totalMinutes = Math.ceil(remainingMs / 60000)
+      if (totalMinutes < 60) return d.resetInMinutes(Math.max(1, totalMinutes))
+      const totalHours = Math.floor(totalMinutes / 60)
+      if (totalHours < 24) return d.resetInHours(totalHours, totalMinutes % 60)
+      const days = Math.floor(totalHours / 24)
+      return d.resetInDays(days, totalHours % 24)
+    }
+
+    // Host maps upstream 401/403 and 429 to these codes; anything else falls back to the
+    // message the route already produced.
+    function usageErrorText(d, caught) {
+      const code = caught && caught.code
+      if (code === 'KEY_INVALID') return d.usageKeyInvalid
+      if (code === 'RATE_LIMITED') return d.usageRateLimited
+      return messageOf(caught)
     }
 
     function button(label, onClick, options) {
@@ -402,6 +535,14 @@ window.__ModuleLoader__.load({
           const [selection, setSelection] = React.useState(() => new Set())
           const [addProgress, setAddProgress] = React.useState(null)
           const [confirmRemove, setConfirmRemove] = React.useState(null)
+          // Usage is its own state: the card reports its own failures and must never raise
+          // the page banner (`error` above), which is reserved for account/model operations.
+          // `refreshing` drives the spinner while a request is in flight; a remount starts
+          // from `usageMemo` so the card never flashes a skeleton when a reading exists.
+          const [usage, setUsage] = React.useState(() => (usageMemo === null
+            ? { loading: false, refreshing: false, data: null, error: '', fetchedAt: 0 }
+            : { loading: false, refreshing: false, data: usageMemo.data, error: '', fetchedAt: usageMemo.fetchedAt }))
+          const [usageNow, setUsageNow] = React.useState(() => Date.now())
 
           const keyInputRef = React.useRef(null)
           const modelCardRef = React.useRef(null)
@@ -415,12 +556,16 @@ window.__ModuleLoader__.load({
           const addAbortRef = React.useRef(null)
           const toastIdRef = React.useRef(0)
           const toastTimersRef = React.useRef(new Map())
+          // One `/usage` request at a time, even if clicks land before the disabled state renders.
+          const usageInFlightRef = React.useRef(false)
+          const usageStartedRef = React.useRef(0)
 
           const models = React.useMemo(
             () => (status && Array.isArray(status.models) ? status.models.filter(model => model && typeof model.id === 'string') : []),
             [status],
           )
           const hasKey = Boolean(status && status.keyPresent)
+          const statusLoaded = status !== null
           const searchOn = Boolean(status && status.search && status.search.on)
           const searchAllowed = !(status && status.search && status.search.allowed === false)
           const searchEditable = searchAllowed && Boolean(status && status.editorAvailable)
@@ -482,6 +627,54 @@ window.__ModuleLoader__.load({
 
           const isBusy = Object.keys(busy).some(key => busy[key])
 
+          // `loading` only drives the skeleton while there is nothing to show: a background
+          // refresh keeps the previous reading on screen and silently swaps it on success.
+          // `refreshing` stays true for the whole request (plus a short minimum) so the
+          // refresh button spins instead of blinking; the in-flight ref makes rapid clicks a
+          // no-op even before React flushes the disabled state. `d` is a stable DICT object,
+          // so the callback only changes on a locale switch.
+          const loadUsage = React.useCallback(async (force) => {
+            if (usageInFlightRef.current) return
+            usageInFlightRef.current = true
+            usageStartedRef.current = Date.now()
+            setUsage(previous => ({
+              ...previous,
+              refreshing: true,
+              loading: previous.data ? previous.loading : true,
+              error: '',
+            }))
+            try {
+              const body = await api(`/usage${force ? '?refresh=1' : ''}`)
+              if (!aliveRef.current) return
+              if (!body || body.available === false) {
+                usageMemo = null
+                setUsage({ loading: false, refreshing: true, data: null, error: '', fetchedAt: 0 })
+                return
+              }
+              // Host answers `fetchedAt: null` for an unrecognized account shape; keep 0 so the
+              // header does not claim a reading was updated "now" when there is no reading.
+              const fetchedAt = Number(body.fetchedAt)
+              const stamp = Number.isFinite(fetchedAt) && fetchedAt > 0 ? fetchedAt : 0
+              usageMemo = { data: body, fetchedAt: stamp }
+              setUsage({ loading: false, refreshing: true, data: body, error: '', fetchedAt: stamp })
+              setUsageNow(Date.now())
+            } catch (caught) {
+              if (!aliveRef.current) return
+              setUsage(previous => ({
+                ...previous,
+                loading: false,
+                error: usageErrorText(d, caught),
+              }))
+            } finally {
+              const remaining = USAGE_BUSY_MIN_MS - (Date.now() - usageStartedRef.current)
+              if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining))
+              usageInFlightRef.current = false
+              if (aliveRef.current) {
+                setUsage(previous => (previous.refreshing ? { ...previous, refreshing: false } : previous))
+              }
+            }
+          }, [d])
+
           React.useEffect(() => {
             let cancelled = false
             ;(async () => {
@@ -494,6 +687,23 @@ window.__ModuleLoader__.load({
             })()
             return () => { cancelled = true }
           }, [])
+
+          React.useEffect(() => {
+            if (!statusLoaded || !hasKey) return undefined
+            loadUsage(false)
+            const timer = setInterval(() => {
+              // A hidden tab keeps this panel mounted; polling ollama.com from there would
+              // spend the shared 10 requests/minute budget for nothing.
+              if (document.visibilityState === 'visible') loadUsage(false)
+            }, 60000)
+            return () => clearInterval(timer)
+          }, [statusLoaded, hasKey, loadUsage])
+
+          React.useEffect(() => {
+            if (!usage.data) return undefined
+            const timer = setInterval(() => setUsageNow(Date.now()), 30000)
+            return () => clearInterval(timer)
+          }, [usage.data])
 
           React.useEffect(() => {
             aliveRef.current = true
@@ -871,6 +1081,10 @@ window.__ModuleLoader__.load({
               await api('/key', { method: 'POST', body: JSON.stringify({ value: keyDraft }) })
               setKeyDraft('')
               await refresh()
+              // A new key can belong to a different account or plan. With an existing key the
+              // hasKey effect below will not re-run, so read once here; saving the first key
+              // lets that effect do it, keeping one request per save.
+              if (hasKey) loadUsage(true)
               pushToast(d.keyOn)
             })
           }
@@ -976,6 +1190,173 @@ window.__ModuleLoader__.load({
               h('h3', { className: 'oc-empty-title' }, d.emptyTitle),
               h('p', { className: 'oc-empty-desc' }, d.emptyDesc),
               callToAction)
+          }
+
+          function renderUsageQuota(key, label, quota) {
+            const percent = quota && typeof quota === 'object' ? clampPercent(quota.remainingPercent) : null
+            if (percent === null) {
+              return h('div', { key, className: 'oc-quota' },
+                h('div', { className: 'oc-quota-head' },
+                  h('span', { className: 'oc-quota-label' }, label),
+                  h('span', { className: 'oc-quota-remain oc-quota-empty' }, d.noData)))
+            }
+            const used = Math.min(100, Math.max(0, 100 - percent))
+            const countdown = usageCountdown(d, quota.resetsAt, usageNow)
+            const clock = formatClock(quota.resetsAt, usageNow)
+            return h('div', { key, className: 'oc-quota' },
+              h('div', { className: 'oc-quota-head' },
+                h('span', { className: 'oc-quota-label' }, label),
+                h('span', { className: 'oc-quota-remain' }, d.remainingText(percent))),
+              // Width tracks what is *left*, so a full bar always means a healthy window.
+              h('div', {
+                className: `oc-bar oc-quota-bar ${usageTone(percent)}`,
+                role: 'progressbar',
+                'aria-valuemin': 0,
+                'aria-valuemax': 100,
+                'aria-valuenow': percent,
+                'aria-label': `${label} · ${d.remainingText(percent)}`,
+              },
+              h('i', { className: 'oc-bar-fill', style: { width: `${percent}%` } })),
+              h('div', { className: 'oc-quota-meta' },
+                h('span', null, `${d.usedLabel} ${used}%`),
+                countdown ? h('span', null, '·') : null,
+                countdown ? h('span', null, countdown) : null,
+                clock ? h('span', null, '·') : null,
+                clock ? h('span', { title: `${d.resetAtLabel} ${clock}` }, clock) : null))
+          }
+
+          function renderUsageCredits(credits) {
+            const source = credits && typeof credits === 'object' ? credits : null
+            // Host allows `remainingUsd: null`; `Number(null)` would read as $0.00 and paint a
+            // red 0% bar, so a missing dollar amount is "no data", not a spent balance.
+            const remainingValue = source ? source.remainingUsd : null
+            const remainingUsd = remainingValue === null || remainingValue === undefined ? NaN : Number(remainingValue)
+            if (!source || !Number.isFinite(remainingUsd)) {
+              return h('div', { className: 'oc-quota' },
+                h('div', { className: 'oc-quota-head' },
+                  h('span', { className: 'oc-quota-label' }, d.creditLabel),
+                  h('span', { className: 'oc-quota-remain oc-quota-empty' }, d.noData)))
+            }
+            const allowanceValue = source.allowanceUsd
+            const allowanceUsd = allowanceValue === null || allowanceValue === undefined ? NaN : Number(allowanceValue)
+            // A credit plan may report a balance without an allowance (e.g. a plan change took
+            // effect mid-period). Show the remaining amount without inventing a 0% bar.
+            const hasAllowance = Number.isFinite(allowanceUsd) && allowanceUsd > 0
+            const percent = hasAllowance ? clampPercent((remainingUsd / allowanceUsd) * 100) : null
+            const usedUsd = hasAllowance ? Math.max(0, allowanceUsd - remainingUsd) : NaN
+            const countdown = usageCountdown(d, source.periodUntil, usageNow)
+            const clock = formatClock(source.periodUntil, usageNow)
+            return h('div', { className: 'oc-quota' },
+              h('div', { className: 'oc-quota-head' },
+                h('span', { className: 'oc-quota-label' }, d.creditLabel),
+                h('span', { className: 'oc-quota-remain' },
+                  `${formatUsd(remainingUsd)} / ${formatUsd(hasAllowance ? allowanceUsd : null)}`)),
+              percent === null
+                ? null
+                : h('div', {
+                  className: `oc-bar oc-quota-bar ${usageTone(percent)}`,
+                  role: 'progressbar',
+                  'aria-valuemin': 0,
+                  'aria-valuemax': 100,
+                  'aria-valuenow': percent,
+                  'aria-label': `${d.creditLabel} · ${d.remainingText(percent)}`,
+                },
+                h('i', { className: 'oc-bar-fill', style: { width: `${percent}%` } })),
+              h('div', { className: 'oc-quota-meta' },
+                Number.isFinite(usedUsd) ? h('span', null, d.usedAmount(formatUsd(usedUsd))) : null,
+                Number.isFinite(usedUsd) && countdown ? h('span', null, '·') : null,
+                countdown ? h('span', null, countdown) : null,
+                countdown && clock ? h('span', null, '·') : null,
+                clock ? h('span', { title: `${d.resetAtLabel} ${clock}` }, clock) : null))
+          }
+
+          function renderUsagePurchased(purchasedUsd) {
+            const amount = purchasedUsd === null || purchasedUsd === undefined ? NaN : Number(purchasedUsd)
+            if (!Number.isFinite(amount) || amount <= 0) return null
+            return h('div', { className: 'oc-quota oc-quota-purchased' },
+              h('span', { className: 'oc-quota-label' }, d.purchasedLabel),
+              h('span', { className: 'oc-quota-remain' }, formatUsd(amount)))
+          }
+
+          function renderUsageCard() {
+            const data = usage.data
+            const plan = data && typeof data.plan === 'string' ? data.plan : ''
+            const planText = !data
+              ? ''
+              : (plan === 'legacy' ? d.planLegacy : (plan === 'credits' ? d.planCredits : d.planUnknown))
+            const updatedText = data && usage.fetchedAt > 0 ? formatClock(usage.fetchedAt, usageNow) : ''
+            const skeleton = h('div', { className: 'oc-skeleton', role: 'status', 'aria-label': d.usageLoading },
+              h('span', { className: 'oc-sr' }, d.usageLoading),
+              [0, 1].map(index => h('div', { key: index, className: 'oc-skel-row' })))
+
+            let body
+            if (!hasKey) {
+              body = h('p', { className: 'oc-usage-hint' }, d.usageNoKey)
+            } else if (usage.loading && !data) {
+              body = skeleton
+            } else if (usage.error && !data) {
+              body = h('div', { className: 'oc-usage-error' },
+                h('p', { className: 'oc-err' }, usage.error),
+                button(d.usageRetry, () => loadUsage(true), { small: true }))
+            } else if (!data) {
+              // Has a key but no reading yet: keep the skeleton rather than flashing a
+              // "save a key" hint in the frame before the first request starts.
+              body = skeleton
+            } else if (plan === 'legacy') {
+              body = h(React.Fragment, null,
+                renderUsageQuota('session', d.sessionLabel, data.session),
+                renderUsageQuota('weekly', d.weeklyLabel, data.weekly),
+                // Purchased credits are extra balance on either plan generation.
+                renderUsagePurchased(data.purchasedUsd))
+            } else if (plan === 'credits') {
+              body = h(React.Fragment, null,
+                renderUsageCredits(data.credits),
+                renderUsagePurchased(data.purchasedUsd))
+            } else {
+              body = h('p', { className: 'oc-usage-hint' }, d.usageUnknown)
+            }
+
+            return h('section', {
+              className: 'oc-card oc-usage',
+              'aria-label': d.usageTitle,
+            },
+            h('div', { className: 'oc-card-head' },
+              h('div', { className: 'oc-card-head-title' },
+                h('h2', { className: 'oc-card-title' }, d.usageTitle),
+                infoTip(d.usageTitle, d.usageInfo)),
+              h('div', { className: 'oc-head-right oc-usage-head-right' },
+                planText ? h('span', { className: 'oc-badge oc-usage-plan' }, planText) : null,
+                updatedText ? h('span', { className: 'oc-usage-updated' }, d.usageUpdated(updatedText)) : null,
+                hasKey
+                  // The label never changes: swapping "刷新用量" for "刷新中…" resized the
+                  // button and made the header jitter on every refresh. The spinning icon (plus
+                  // the screen-reader status below) carries the busy state instead.
+                  ? button(d.usageRefresh, () => loadUsage(true), {
+                    small: true,
+                    flat: true,
+                    // The icon spins for the whole request, so a manual refresh and the silent
+                    // 60 s poll both read as "working" rather than "nothing happened".
+                    icon: h('span', { className: usage.refreshing ? 'oc-usage-spin' : undefined }, refreshIcon(13)),
+                    ariaLabel: usage.refreshing ? d.usageRefreshing : d.usageRefresh,
+                    disabled: usage.refreshing,
+                  })
+                  : null,
+                hasKey && usage.refreshing
+                  ? h('span', { className: 'oc-sr', role: 'status' }, d.usageRefreshing)
+                  : null)),
+            h('div', { className: 'oc-usage-body' },
+              body,
+              // A failed refresh keeps the last good reading on the card, with the failure
+              // stated underneath instead of replacing data the user can still use.
+              data && usage.error
+                ? h('div', { className: 'oc-usage-stale' },
+                  warnIcon(12),
+                  h('span', { className: 'oc-usage-stale-text', title: usage.error }, d.staleUsage),
+                  button(d.usageRetry, () => loadUsage(true), { small: true, flat: true }))
+                : null),
+            h('div', { className: 'oc-card-note' },
+              infoIcon(12),
+              h('span', null, d.usageSource)))
           }
 
           const styleNode = h('style', null, STYLES)
@@ -1292,6 +1673,8 @@ window.__ModuleLoader__.load({
               }, xIcon(12)))
             : null
 
+          const usageCard = renderUsageCard()
+
           const topbar = h('header', { className: 'oc-topbar' },
             h('div', { className: 'oc-brand' },
               h('span', { className: 'oc-brand-mark' }, brandIcon(19)),
@@ -1383,6 +1766,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'oc-page' },
               topbar,
               banner,
+              usageCard,
               modelCard,
               settingsCard,
               toastsNode,
@@ -1590,6 +1974,34 @@ window.__ModuleLoader__.load({
 .oc-loading { display: flex; align-items: center; justify-content: center; padding: 40px 20px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .oc-strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .oc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* ---------- usage & limits ---------- */
+/* No overflow:hidden here: the header's infoTip must be able to escape the card. */
+.oc-usage-head-right { gap: 10px; }
+/* Reuse the dialog spinner's keyframes so refresh reads as in-progress. */
+.oc-usage-spin { display: inline-flex; animation: oc-spin .8s linear infinite; }
+.oc-usage-plan { flex: none; }
+.oc-usage-updated { font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.oc-usage-body { padding: 0 20px 18px; display: flex; flex-direction: column; gap: 18px; }
+.oc-usage-body .oc-skeleton { padding: 0; }
+.oc-usage-hint { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.oc-usage-error { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.oc-usage-error .oc-err { flex: 1; min-width: 0; }
+.oc-usage-stale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }
+.oc-usage-stale svg { flex: none; }
+.oc-usage-stale-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.oc-quota { display: flex; flex-direction: column; gap: 8px; }
+.oc-quota-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.oc-quota-label { font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+.oc-quota-remain { font-size: 18px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); }
+.oc-quota-empty { font-size: 12.5px; font-weight: 400; color: var(--dsw-alias-label-secondary); }
+.oc-quota-bar { height: 6px; }
+.oc-quota-bar .oc-bar-fill { opacity: 1; }
+.oc-quota-bar.is-ok .oc-bar-fill { background: var(--dsw-alias-state-success-primary); }
+.oc-quota-bar.is-warn .oc-bar-fill { background: var(--dsw-alias-state-warn-primary); }
+.oc-quota-bar.is-low .oc-bar-fill { background: var(--dsw-alias-state-error-primary); }
+.oc-quota-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.oc-quota-purchased { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.oc-quota-purchased .oc-quota-remain { font-size: 13px; font-weight: 500; }
 @media (max-width: 760px) {
   .oc-card-head { align-items: flex-start; }
   .oc-head-right { width: 100%; justify-content: space-between; }
@@ -1601,6 +2013,11 @@ window.__ModuleLoader__.load({
   /* Keep the tooltip inside the card on narrow screens: anchors are on the left edge. */
   .oc-tip { left: 0; right: auto; top: calc(100% + 8px); transform: none; width: 200px; max-width: 70vw; }
   .oc-tip::before { display: none; }
+  /* Usage header meta group drops under the title and wraps instead of overflowing. */
+  .oc-usage .oc-head-right { width: 100%; justify-content: flex-start; gap: 8px 10px; }
+  .oc-usage-plan { max-width: 100%; overflow-wrap: anywhere; }
+  .oc-usage-body { padding: 0 16px 16px; }
+  .oc-usage-updated { white-space: normal; }
 }
 /* Touch devices have no hover, so row actions must be reachable without one. */
 @media (hover: none) {

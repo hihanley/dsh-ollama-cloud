@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Ollama Cloud",
-    "description": "通过 OpenAI 兼容接口使用 Ollama 云端模型，并把 Ollama 的网页搜索接入 web_search；左侧栏提供状态面板。"
+    "description": "通过 OpenAI 兼容接口使用 Ollama 云端模型，并把 Ollama 的网页搜索接入 web_search；左侧栏状态面板提供用量与限额卡片。"
   }
 }
